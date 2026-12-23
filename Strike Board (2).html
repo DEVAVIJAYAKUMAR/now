@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strike Board</title>
+<meta name="claude:search" content="A paper trading chart replay page for NIFTY 50 and SENSEX. You upload candle CSV files, replay candles forming in real time, and draw rectangles, lines and long or short risk reward boxes. Dark trading terminal look, similar to broker charts.">
+<style>
+:root{--bg:#070b18;--panel:#0b1022;--line:#1c2340;--text:#f1f3fb;--mut:#98a0bd;--pri:#4a17c9;--up:#10c47a;--dn:#ff4248;--blue:#2e7bf6}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font:14px system-ui,-apple-system,Roboto,sans-serif}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);border-radius:9px;min-height:36px;min-width:38px;padding:0 11px;cursor:pointer;white-space:nowrap;flex:none}
+button.on{background:var(--pri);border-color:#6c3cf0}
+button:disabled{opacity:.35}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+<style>
+#app{display:flex;flex-direction:column;height:100vh;height:100dvh;background:var(--bg);overflow:hidden}
+#app.fs{position:fixed;inset:0;z-index:9}
+.row{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none;flex:none}
+.pill{margin-left:auto;border:1px solid var(--up);color:var(--up);border-radius:20px;padding:6px 12px;white-space:nowrap}
+#px{font-size:20px;font-weight:700}
+.st{margin-left:14px;font-size:12px;color:var(--mut);white-space:nowrap}.st b{display:block;color:var(--text);font-weight:500}
+.long{border-color:var(--up)}.short{border-color:var(--dn)}
+.sep{width:1px;height:26px;background:var(--line);flex:none}
+</style>
+<div class="row">
+ <button class="on" data-sym="NIFTY 50">NIFTY 50</button><button data-sym="SENSEX">SENSEX</button>
+ <span class="pill">🍃 Paper Trading</span>
+</div>
+<div class="row">
+ <b id="nm">NIFTY 50</b><span id="px"></span><span id="chg"></span>
+ <span class="st">Open<b id="so"></b></span><span class="st">High<b id="sh"></b></span><span class="st">Low<b id="sl"></b></span><span class="st">Volume<b id="sv"></b></span>
+ <span class="st" id="src">Data<b>Sample (made up)</b></span>
+</div>
+<div class="row">
+ <button id="up" class="on">⤒ Upload Candle CSV</button><input type="file" id="file" accept=".csv,text/csv,text/plain" hidden>
+ <span id="tfs" style="display:flex;gap:6px"></span><span class="sep"></span>
+ <button class="long" data-tool="long">↑ Long RR</button><button class="short" data-tool="short">↓ Short RR</button>
+ <button data-tool="rect">▭ Rectangle</button><button data-tool="hline">― Horizontal</button>
+ <button id="undo" aria-label="Undo">↶</button><button id="redo" aria-label="Redo">↷</button>
+ <button id="full" aria-label="Full screen">⛶ Full screen</button>
+</div>
+<div id="mid">
+<style>
+#mid{display:flex;flex:1;min-height:0}
+#side{display:flex;flex-direction:column;gap:6px;padding:6px;border-right:1px solid var(--line);overflow-y:auto}
+#wrap{flex:1;position:relative;min-width:0}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+#ohlc{position:absolute;left:8px;top:6px;right:70px;font-size:12px;pointer-events:none}
+#msg{position:absolute;left:8px;right:8px;bottom:30px;text-align:center;pointer-events:none}
+#msg span{display:inline-block;background:#1b2248;border:1px solid #39427a;border-radius:8px;padding:7px 12px}
+#msg span:empty{display:none}
+</style>
+<div id="side">
+ <button data-tool="cursor" class="on" title="Move / select">✛</button>
+ <button data-tool="trend" title="Trend line">╱</button>
+ <button data-tool="rect" title="Rectangle">▭</button>
+ <button data-tool="hline" title="Horizontal line">―</button>
+ <button id="fit" title="Reset view to latest candle">⇥</button>
+ <button id="del" title="Delete selected drawing">⌫</button>
+ <button id="clear" title="Delete all drawings">🗑</button>
+</div>
+<div id="wrap"><canvas id="cv"></canvas><div id="ohlc"></div><div id="msg"><span id="toast"></span></div></div>
+</div>
+<div class="row" style="border-top:1px solid var(--line);border-bottom:0">
+ <style>#date,#speed{background:var(--panel);border:1px solid var(--line);border-radius:9px;min-height:36px;padding:0 8px;color-scheme:dark;flex:none}</style>
+ <button id="prev" aria-label="Previous candle">⏮</button><button id="play" class="on">▶ Play</button><button id="pause">⏸ Pause</button><button id="next">⏭ Next</button>
+ <span id="count" style="white-space:nowrap;min-width:92px"></span>
+ <select id="speed" aria-label="Replay speed"><option value="1">1× real time</option><option value="5">5×</option><option value="15">15×</option><option value="60">60×</option><option value="300">300×</option></select>
+ <input type="date" id="date" aria-label="Replay date">
+ <span style="color:var(--up);white-space:nowrap;margin-left:auto">● Replay Mode</span>
+</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const TFS=[['1m',1],['2m',2],['5m',5],['1h',60],['4h',240],['1D',1440]];
+const DAY=86400000,MIN=60000,OPEN=555,CLOSE=930;
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+// ---------- data (times are IST wall clock kept as UTC ms) ----------
+function sample(sym){
+  let s=sym==='SENSEX'?7:3;const rnd=()=>(s=(s*16807)%2147483647)/2147483647;
+  const k=sym==='SENSEX'?3.27:1;let p=24400,trend=0;const out=[];
+  for(let d=Date.UTC(2025,7,1);d<=Date.UTC(2025,11,31);d+=DAY){
+    const wd=new Date(d).getUTCDay();if(wd===0||wd===6)continue;
+    p+=(rnd()-.5)*60;
+    for(let m=OPEN;m<CLOSE;m++){
+      if(m%30===0)trend=(rnd()-.5)*2+(25200-p)*.0004;
+      const o=p,c=o+trend+(rnd()-.5)*11;
+      out.push({t:d+m*MIN,o:o*k,h:(Math.max(o,c)+rnd()*5)*k,l:(Math.min(o,c)-rnd()*5)*k,c:c*k,v:Math.round(20000+rnd()*60000)});p=c;
+    }
+  }
+  return out;
+}
+const raw={'NIFTY 50':null,'SENSEX':null},step={'NIFTY 50':1,'SENSEX':1},isCsv={};
+let sym='NIFTY 50',tf=5,bars=[],idx=0,prog=0,playing=false,last=0;
+
+function aggregate(rows){
+  const out=[];let key=null,b;
+  rows.forEach((r,i)=>{
+    const day=Math.floor(r.t/DAY),m=(r.t-day*DAY)/MIN;
+    const n=tf>=1440?0:Math.floor((m-OPEN)/tf),kk=day+':'+n;
+    if(kk!==key){
+      key=kk;
+      const start=tf>=1440?r.t:day*DAY+(OPEN+n*tf)*MIN;
+      let dur=tf>=1440?CLOSE-OPEN:tf;
+      if(tf<1440&&OPEN+n*tf<CLOSE&&OPEN+(n+1)*tf>CLOSE)dur=CLOSE-OPEN-n*tf;
+      b={t:start,o:r.o,h:r.h,l:r.l,c:r.c,v:r.v,s:i,e:i+1,dur:dur*60};out.push(b);
+    }else{b.h=Math.max(b.h,r.h);b.l=Math.min(b.l,r.l);b.c=r.c;b.v+=r.v;b.e=i+1}
+  });
+  return out;
+}
+// candle as it looks after fraction f of its time has passed
+function forming(b,f){
+  const rows=raw[sym],n=b.e-b.s,x=f*n,i=Math.min(n-1,Math.floor(x));
+  let h=b.o,l=b.o,v=0,c=b.o;
+  for(let j=0;j<i;j++){const r=rows[b.s+j];h=Math.max(h,r.h);l=Math.min(l,r.l);v+=r.v}
+  const r=rows[b.s+i],q=x-i,pts=r.c>=r.o?[r.o,r.l,r.h,r.c]:[r.o,r.h,r.l,r.c];
+  const seg=Math.min(2,Math.floor(q*3)),u=q*3-seg;
+  for(let j=0;j<=seg;j++){h=Math.max(h,pts[j]);l=Math.min(l,pts[j])}
+  c=pts[seg]+(pts[seg+1]-pts[seg])*u+Math.sin(x*90)*(r.h-r.l)*.08*Math.sin(Math.PI*u);
+  c=Math.max(r.l,Math.min(r.h,c));
+  return {t:b.t,o:b.o,h:Math.max(h,c),l:Math.min(l,c),c,v:v+r.v*q};
+}
+function visible(){const a=bars.slice(0,idx);if(prog>0&&idx<bars.length)a.push(forming(bars[idx],prog));return a}
+
+// ---------- view ----------
+const cv=$('cv'),g=cv.getContext('2d');
+let W=0,H=0,bw=9,pan=0,sel=null,tool='cursor',draft=null,cross=null,lo=0,hi=1,vis=[],man=null; // man: price range chosen by dragging
+const AX=66,TOP=40,BOT=22;
+const all={'NIFTY 50':[], 'SENSEX':[]},hist=[],redoS=[];
+Object.assign(all,store.get('sb-drawings')||{});
+const list=()=>all[sym];
+const snap=()=>JSON.stringify(list());
+function commit(before){if(before!==snap()){hist.push([sym,before]);redoS.length=0}store.set('sb-drawings',all);draw()}
+function restore(from,to){const e=from.pop();if(!e)return;to.push([e[0],JSON.stringify(all[e[0]])]);all[e[0]]=JSON.parse(e[1]);if(e[0]!==sym)setSym(e[0]);sel=null;store.set('sb-drawings',all);draw()}
+
+const rightIdx=()=>vis.length-1+Math.min(20,(W-AX)/bw*.25)-pan;
+const xi=i=>W-AX-(rightIdx()-i)*bw-bw/2;
+const ix=x=>rightIdx()-(W-AX-bw/2-x)/bw;
+const y=p=>TOP+(hi-p)/(hi-lo)*(H-TOP-BOT);
+const py=v=>hi-(v-TOP)/(H-TOP-BOT)*(hi-lo);
+const span=()=>(tf>=1440?1440:tf)*MIN;
+function tAt(i){
+  const n=bars.length-1;i=Math.max(-2000,i);
+  if(i<=0)return bars[0].t+i*span();
+  if(i>=n)return bars[n].t+(i-n)*span();
+  const a=Math.floor(i);return bars[a].t+(i-a)*(bars[a+1].t-bars[a].t);
+}
+function iAt(t){
+  const n=bars.length-1;
+  if(t<=bars[0].t)return (t-bars[0].t)/span();
+  if(t>=bars[n].t)return n+(t-bars[n].t)/span();
+  let a=0,b=n;while(b-a>1){const m=(a+b)>>1;bars[m].t<=t?a=m:b=m}
+  return a+(t-bars[a].t)/(bars[b].t-bars[a].t);
+}
+const X=t=>xi(iAt(t));
+const fmt=n=>n.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const hm=t=>new Date(t).toISOString().slice(11,16);
+const dm=t=>new Date(t).getUTCDate()+' '+MON[new Date(t).getUTCMonth()];
+
+function tag(txt,x,yy,bg,center){
+  g.font='11px system-ui';const w=g.measureText(txt).width+10;
+  if(center)x=Math.max(2,Math.min(W-AX-w-2,x-w/2));
+  g.fillStyle=bg;g.fillRect(x,yy-9,w,18);g.fillStyle='#fff';g.textBaseline='middle';g.fillText(txt,x+5,yy);
+}
+function seg(x1,y1,x2,y2,c,w){g.strokeStyle=c;g.lineWidth=w||1;g.beginPath();g.moveTo(x1,y1);g.lineTo(x2,y2);g.stroke()}
+function handles(d){
+  if(d.type==='hline')return [];
+  if(d.type==='rect'||d.type==='trend')return [['a',X(d.t1),y(d.p1)],['b',X(d.t2),y(d.p2)]];
+  return [['tp',X(d.t1),y(d.tp)],['entry',X(d.t1),y(d.entry)],['sl',X(d.t1),y(d.sl)],['end',X(d.t2),y(d.entry)]];
+}
+function outcome(d){
+  const L=d.type==='long';
+  for(const b of vis){
+    if(b.t<d.t1)continue;if(b.t>d.t2)break;
+    if(L?b.l<=d.sl:b.h>=d.sl)return ' • SL hit';
+    if(L?b.h>=d.tp:b.l<=d.tp)return ' • Target hit';
+  }
+  return '';
+}
+function paint(d){
+  const on=d===sel;
+  if(d.type==='hline'){const v=y(d.p);seg(0,v,W-AX,v,d.p>=(vis.at(-1)||{c:0}).c?'#ff4248':'#a63be8',on?3:1.5);tag(fmt(d.p),W-AX+1,v,'#6d28d9')}
+  else if(d.type==='trend')seg(X(d.t1),y(d.p1),X(d.t2),y(d.p2),'#2e7bf6',on?3:1.5);
+  else if(d.type==='rect'){const a=X(d.t1),b=y(d.p1),w=X(d.t2)-a,h=y(d.p2)-b;g.fillStyle='rgba(46,123,246,.15)';g.fillRect(a,b,w,h);g.strokeStyle='#2e7bf6';g.lineWidth=on?2.5:1;g.strokeRect(a,b,w,h)}
+  else{
+    const a=X(d.t1),b=X(d.t2),e=y(d.entry),t=y(d.tp),s=y(d.sl),risk=Math.abs(d.entry-d.sl),rew=Math.abs(d.tp-d.entry);
+    g.fillStyle='rgba(16,196,122,.2)';g.fillRect(a,Math.min(e,t),b-a,Math.abs(t-e));
+    g.fillStyle='rgba(255,66,72,.2)';g.fillRect(a,Math.min(e,s),b-a,Math.abs(s-e));
+    seg(a,t,b,t,'#10c47a',1.5);seg(a,e,b,e,'#2e7bf6',1.5);seg(a,s,b,s,'#ff4248',1.5);
+    const mid=(a+b)/2,off=d.type==='long'?14:-14;
+    tag(`Target: ${fmt(rew)} pts (${(rew/d.entry*100).toFixed(2)}%)`,mid,t-off,'#047857',true);
+    tag(`SL: ${fmt(risk)} pts (${(risk/d.entry*100).toFixed(2)}%)`,mid,s+off,'#b4232a',true);
+    tag(`Risk/Reward ${(rew/(risk||1)).toFixed(2)}${outcome(d)}`,mid,(e+t)/2,'#334155',true);
+    tag(fmt(d.entry),W-AX+1,e,'#2563eb');
+  }
+  if(on)for(const[,hx,hy]of handles(d)){g.fillStyle='#070b18';g.strokeStyle='#fff';g.lineWidth=2;g.beginPath();g.arc(hx,hy,6,0,7);g.fill();g.stroke()}
+}
+function draw(){
+  vis=visible();const dpr=devicePixelRatio||1;
+  g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
+  if(!vis.length)return;
+  const a=Math.max(0,Math.floor(ix(0))),b=Math.min(vis.length-1,Math.ceil(ix(W-AX)));
+  let mn=Infinity,mx=-Infinity;
+  for(let i=a;i<=b;i++){mn=Math.min(mn,vis[i].l);mx=Math.max(mx,vis[i].h)}
+  if(mn===Infinity){const c=vis.at(-1);mn=c.l;mx=c.h}
+  const pad=(mx-mn||10)*.15;lo=mn-pad;hi=mx+pad;
+  if(man){const z=vis.at(-1).c;if(playing&&!act&&(z<man.lo||z>man.hi))man=null;else{lo=man.lo;hi=man.hi}}
+  g.font='11px system-ui';g.textBaseline='middle';
+  const raw10=(hi-lo)/7,mag=10**Math.floor(Math.log10(raw10)),st=[1,2,5,10].find(m=>m*mag>=raw10)*mag;
+  for(let p=Math.ceil(lo/st)*st;p<hi;p+=st){seg(0,y(p),W-AX,y(p),'#151c36');g.fillStyle='#98a0bd';g.fillText(fmt(p),W-AX+5,y(p))}
+  let used=-99;
+  const newDay=i=>i>0&&Math.floor(vis[i].t/DAY)!==Math.floor(vis[i-1].t/DAY);
+  const label=(i,t)=>{const x=xi(i),w=g.measureText(t).width;if(x-w/2<used+10||x+w/2>W-AX)return;g.fillStyle='#98a0bd';g.fillText(t,x-w/2,H-11);used=x+w/2};
+  const every=Math.max(1,Math.ceil(64/bw));
+  for(let i=a;i<=b;i++){
+    if(tf>=1440){if(i%every===0)label(i,dm(vis[i].t))}
+    else if(newDay(i))label(i,dm(vis[i].t));
+    else if(i%every===0){let near=false;for(let j=i+1;j<i+every&&j<=b;j++)near=near||newDay(j);if(!near)label(i,hm(vis[i].t))}
+  }
+  g.save();g.beginPath();g.rect(0,0,W-AX,H-BOT);g.clip();
+  let vm=1;for(let i=a;i<=b;i++)vm=Math.max(vm,vis[i].v);
+  for(let i=a;i<=b;i++){
+    const c=vis[i],x=xi(i),col=c.c>=c.o?'#10c47a':'#ff4248',w=Math.max(1,bw*.7);
+    g.globalAlpha=.22;g.fillStyle=col;const vh=c.v/vm*(H-TOP-BOT)*.12;g.fillRect(x-w/2,H-BOT-vh,w,vh);g.globalAlpha=1;
+    seg(x,y(c.h),x,y(c.l),col);g.fillStyle=col;g.fillRect(x-w/2,Math.min(y(c.o),y(c.c)),w,Math.max(1,Math.abs(y(c.o)-y(c.c))));
+  }
+  g.restore();
+  g.save();g.beginPath();g.rect(0,0,W,H-BOT);g.clip();list().forEach(paint);if(draft)paint(draft);g.restore();
+  const c=vis.at(-1),col=c.c>=c.o?'#059669':'#dc2626';
+  g.setLineDash([3,3]);seg(0,y(c.c),W-AX,y(c.c),col);if(cross){seg(cross.x,0,cross.x,H-BOT,'#66709a');seg(0,cross.y,W-AX,cross.y,'#66709a')}g.setLineDash([]);
+  tag(fmt(c.c),W-AX+1,y(c.c),col);
+  if(cross)tag(fmt(py(cross.y)),W-AX+1,cross.y,'#475569');
+  info();
+}
+function info(){
+  const c=vis.at(-1),h=cross?vis[Math.round(ix(cross.x))]||c:c;
+  const col=h.c>=h.o?'var(--up)':'var(--dn)',d=Math.floor(c.t/DAY),rows=raw[sym];
+  $('ohlc').innerHTML=`<b>${sym}</b> ${TFS.find(t=>t[1]===tf)[0]} • ${dm(h.t)} ${tf<1440?hm(h.t):''}<br><span style="color:${col}">O ${fmt(h.o)} H ${fmt(h.h)} L ${fmt(h.l)} C ${fmt(h.c)}</span>`;
+  // day figures up to the replay point
+  let i=(idx<bars.length&&prog>0?bars[idx].s:bars[Math.max(0,idx-1)].e-1),o,H1=c.h,L1=c.l,V=prog>0?c.v:0;
+  if(prog>0)i--;
+  while(i>=0&&Math.floor(rows[i].t/DAY)===d){const r=rows[i];o=r.o;H1=Math.max(H1,r.h);L1=Math.min(L1,r.l);V+=r.v;i--}
+  const prev=i>=0?rows[i].c:(o??c.o),ch=c.c-prev;
+  $('px').textContent=fmt(c.c);$('nm').textContent=sym;
+  $('chg').textContent=`${ch>=0?'+':''}${fmt(ch)} (${(ch/prev*100).toFixed(2)}%)`;$('chg').style.color=ch>=0?'var(--up)':'var(--dn)';
+  $('so').textContent=fmt(o??c.o);$('sh').textContent=fmt(H1);$('sl').textContent=fmt(L1);$('sv').textContent=V?(V/1e5).toFixed(2)+' L':'—';
+  const left=idx<bars.length?Math.ceil(bars[idx].dur*(1-prog)/+$('speed').value):0;
+  $('count').textContent=idx>=bars.length?'End of data':`⏱ ${left>=3600?Math.floor(left/3600)+':':''}${String(Math.floor(left/60)%60).padStart(2,'0')}:${String(left%60).padStart(2,'0')}`;
+  $('play').disabled=playing;$('pause').disabled=!playing;
+  $('date').value=new Date(c.t).toISOString().slice(0,10);
+}
+let tt;function toast(m){$('toast').textContent=m;clearTimeout(tt);tt=setTimeout(()=>$('toast').textContent='',4000)}
+
+// ---------- replay ----------
+function tick(){
+  if(!playing)return;const now=performance.now();let dt=(now-last)/1000*+$('speed').value;last=now;
+  while(dt>0&&idx<bars.length){
+    const left=(1-prog)*bars[idx].dur;
+    if(dt>=left){dt-=left;idx++;prog=0;if(pan>0)pan++}
+    else{prog+=dt/bars[idx].dur;dt=0}
+  }
+  if(idx>=bars.length)playing=false;
+  draw();
+}
+setInterval(tick,100);
+$('play').onclick=()=>{if(idx>=bars.length)return;man=null;playing=true;last=performance.now();draw()};
+$('pause').onclick=()=>{tick();playing=false;draw()};
+$('next').onclick=()=>{if(idx<bars.length){man=null;pan=0;idx++;prog=0;last=performance.now();draw()}};
+$('prev').onclick=()=>{man=null;pan=0;if(prog>0)prog=0;else if(idx>1)idx--;last=performance.now();draw()};
+$('speed').onchange=()=>{last=performance.now();draw()};
+
+// position is carried as a source-row index so it survives timeframe changes
+function dates(){const x=raw[sym],iso=t=>new Date(t).toISOString().slice(0,10);$('date').min=iso(x[0].t);$('date').max=iso(x.at(-1).t)}
+const pos=()=>idx<bars.length?bars[idx].s:raw[sym].length;
+function load(at){
+  bars=aggregate(raw[sym]);
+  man=null;let i=bars.findIndex(b=>b.e>at);idx=Math.max(1,i<0?bars.length:i);prog=0;pan=0;
+  $('tfs').querySelectorAll('button').forEach(b=>{b.classList.toggle('on',+b.dataset.tf===tf);b.disabled=+b.dataset.tf<step[sym]});
+  draw();
+}
+function setSym(s){
+  const t=bars.length?(bars[idx]||bars.at(-1)).t:null;
+  sym=s;sel=null;playing=false;
+  raw[s]=raw[s]||sample(s);
+  if(tf<step[s])tf=TFS.find(x=>x[1]>=step[s])[1];
+  let at=t==null?raw[s].findIndex(r=>r.t>=Date.UTC(2025,11,23,10,0)):raw[s].findIndex(r=>r.t>=t);
+  if(at<0)at=raw[s].length;
+  document.querySelectorAll('[data-sym]').forEach(b=>b.classList.toggle('on',b.dataset.sym===s));
+  $('src').innerHTML='Data<b>'+(isCsv[s]?'Your CSV':'Sample (made up)')+'</b>';
+  load(at);dates();
+}
+document.querySelectorAll('[data-sym]').forEach(b=>b.onclick=()=>setSym(b.dataset.sym));
+TFS.forEach(([n,m])=>{const b=document.createElement('button');b.textContent=n;b.dataset.tf=m;b.onclick=()=>{const p=pos();tf=m;playing=false;load(p)};$('tfs').append(b)});
+$('date').onchange=e=>{
+  const t=Date.parse(e.target.value+'T00:00:00Z'),i=bars.findIndex(b=>b.t>=t);
+  if(i<0){toast('No data on or after that date');return draw()}
+  // show the first candle of the chosen day, then replay from there
+  idx=i+1;prog=0;pan=0;man=null;playing=false;draw();
+};
+
+// ---------- CSV ----------
+function parseTime(s){
+  s=s.trim();
+  if(/^\d{10}(\d{3})?$/.test(s))return +s*(s.length===10?1000:1)+19800000;
+  let y1,mo,d,m;
+  if(m=s.match(/^(\d{4})[-/.](\d\d?)[-/.](\d\d?)/))[y1,mo,d]=[m[1],+m[2],+m[3]];
+  else if(m=s.match(/^(\d\d?)[-/.](\d\d?)[-/.](\d{4}|\d\d)(?!\d)/))[d,mo,y1]=[+m[1],+m[2],m[3]];
+  else if(m=s.match(/^(\d\d?)[- ]([A-Za-z]{3})[A-Za-z]*[- ,]+(\d{4}|\d\d)(?!\d)/))[d,mo,y1]=[+m[1],MON.findIndex(x=>x.toLowerCase()===m[2].toLowerCase())+1,m[3]];
+  else return NaN;
+  if(mo<1||mo>12||d<1||d>31)return NaN;
+  y1=+y1<100?2000+ +y1:+y1;
+  const rest=s.slice(m[0].length),t=rest.match(/(\d\d?):(\d\d)(?::(\d\d)(?:\.\d+)?)?\s*([AaPp][Mm])?\s*(Z|\+00:?00)?/);
+  let H=0,M=0,S=0,off=0;
+  if(t){H=+t[1];M=+t[2];S=+(t[3]||0);if(t[4])H=H%12+(t[4].toLowerCase()==='pm'?12:0);if(t[5])off=19800000}
+  return Date.UTC(y1,mo-1,d,H,M,S)+off;
+}
+function parseCSV(text){
+  const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/).filter(l=>l.trim());
+  const sep=[',',';','\t'].sort((a,b)=>lines[0].split(b).length-lines[0].split(a).length)[0];
+  const cells=l=>{const out=[''];let q=false;for(const ch of l){if(ch==='"')q=!q;else if(ch===sep&&!q)out.push('');else out[out.length-1]+=ch}return out.map(c=>c.trim())};
+  const num=x=>x?Number(x.replace(/[,₹ ]/g,'')):NaN;
+  const head=cells(lines[0]).map(c=>c.toLowerCase().replace(/[<>]/g,''));
+  const col=(...n)=>head.findIndex(h=>n.includes(h));
+  const d=col('datetime','date','timestamp','time','date_time','date time'),tm=head[d]==='date'?col('time'):-1;
+  const o=col('open','o'),h=col('high','h'),l=col('low','l'),c=col('close','c'),v=col('volume','vol','v');
+  if([d,o,h,l,c].includes(-1))throw Error('CSV needs columns: date/time, open, high, low, close');
+  const map=new Map();
+  for(const line of lines.slice(1)){
+    const a=cells(line),t=parseTime(tm>=0?a[d]+' '+a[tm]:a[d]||'');
+    const r={t,o:num(a[o]),h:num(a[h]),l:num(a[l]),c:num(a[c]),v:v>=0?num(a[v])||0:0};
+    if([t,r.o,r.h,r.l,r.c].every(Number.isFinite)&&r.o>0&&r.l>0&&r.h>=r.l)map.set(t,r);
+  }
+  const rows=[...map.values()].sort((a,b)=>a.t-b.t);
+  if(rows.length<2)throw Error('No valid candles found. Check the date format.');
+  const gaps={};for(let i=1;i<rows.length;i++){const g1=(rows[i].t-rows[i-1].t)/MIN;gaps[g1]=(gaps[g1]||0)+1}
+  const common=+Object.entries(gaps).sort((a,b)=>b[1]-a[1])[0][0];
+  return {rows,step:Math.min(1440,common),skipped:lines.length-1-rows.length};
+}
+$('up').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const r=parseCSV(await f.text());
+    if(!TFS.some(t=>t[1]>=r.step))throw Error('Candle interval is too large');
+    // pick the index from the file name, else from the price level
+    const price=r.rows.at(-1).c;
+    const target=/sensex/i.test(f.name)?'SENSEX':/nifty/i.test(f.name)?'NIFTY 50':price>50000?'SENSEX':'NIFTY 50';
+    if(target!==sym)setSym(target);
+    raw[sym]=r.rows;step[sym]=r.step;isCsv[sym]=true;playing=false;sel=null;
+    if(tf<r.step)tf=TFS.find(x=>x[1]>=r.step)[1];
+    // old drawings belong to other prices; Undo brings them back
+    if(list().length){const before=snap();all[sym]=[];hist.push([sym,before]);redoS.length=0;store.set('sb-drawings',all)}
+    // open on the last day of the file, 45 minutes after its first candle
+    const lastDay=Math.floor(r.rows.at(-1).t/DAY),first=r.rows.findIndex(x=>Math.floor(x.t/DAY)===lastDay);
+    const start=r.step<1440?first+Math.min(Math.ceil(45/r.step),r.rows.length-1-first):Math.floor(r.rows.length*.8);
+    $('src').innerHTML='Data<b>Your CSV</b>';bw=9;load(start);dates();
+    const full=t=>dm(t)+' '+new Date(t).getUTCFullYear();
+    toast(`${sym}: ${full(r.rows[0].t)} to ${full(r.rows.at(-1).t)}`+(r.skipped?`, ${r.skipped} rows skipped`:''));
+  }catch(err){toast(err.message)}
+  e.target.value='';
+};
+
+// ---------- drawing and touch ----------
+function setTool(t){tool=t;draft=null;document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('on',b.dataset.tool===t));
+  if(t!=='cursor')toast(t==='rect'||t==='trend'?'Drag on the chart to draw':t==='hline'?'Tap the price level':'Tap your entry point, then drag the dots')}
+document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));
+$('undo').onclick=()=>restore(hist,redoS);$('redo').onclick=()=>restore(redoS,hist);
+$('del').onclick=()=>{if(!sel)return toast('Tap a drawing first');const s=snap();all[sym]=list().filter(d=>d!==sel);sel=null;commit(s)};
+$('clear').onclick=()=>{const s=snap();all[sym]=[];sel=null;commit(s);toast('All drawings removed. Undo brings them back.')};
+$('fit').onclick=()=>{pan=0;bw=9;man=null;draw()};
+$('full').onclick=async()=>{
+  const app=$('app');
+  if(document.fullscreenElement){document.exitFullscreen();app.classList.remove('fs');return}
+  app.classList.toggle('fs');
+  try{if(app.classList.contains('fs'))await app.requestFullscreen()}catch(e){}
+};
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)$('app').classList.remove('fs')});
+
+function near(d,px,qy){
+  if(d.type==='hline')return Math.abs(qy-y(d.p))<10;
+  if(d.type==='trend'){const a=X(d.t1),b=y(d.p1),dx=X(d.t2)-a,dy=y(d.p2)-b,u=Math.max(0,Math.min(1,((px-a)*dx+(qy-b)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(px-a-u*dx,qy-b-u*dy)<10}
+  const ys=d.type==='rect'?[y(d.p1),y(d.p2)]:[y(d.tp),y(d.sl)],a=X(d.t1),b=X(d.t2);
+  return px>=Math.min(a,b)-6&&px<=Math.max(a,b)+6&&qy>=Math.min(...ys)-6&&qy<=Math.max(...ys)+6;
+}
+const pts=new Map();let act=null;
+const at=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
+cv.onpointerdown=e=>{
+  cv.setPointerCapture(e.pointerId);const p=at(e);pts.set(e.pointerId,p);
+  if(pts.size===2){const[a,b]=[...pts.values()];act={kind:'pinch',d:Math.hypot(a.x-b.x,a.y-b.y),bw};draft=null;return}
+  if(p.x>W-AX){act={kind:'scale',y:p.y,lo,hi};return} // drag the price scale to stretch it
+  const t=tAt(ix(p.x)),pr=py(p.y),before=snap();
+  if(tool==='cursor'){
+    if(sel){const h=handles(sel).find(([,hx,hy])=>Math.hypot(p.x-hx,p.y-hy)<16);if(h){act={kind:'handle',h:h[0],before};return}}
+    sel=[...list()].reverse().find(d=>near(d,p.x,p.y))||null;
+    act=sel?{kind:'move',x:p.x,y:p.y,o:{...sel},before}:{kind:'pan',x:p.x,y:p.y,pan,lo,hi,v:!!man};
+    cross=p;draw();return;
+  }
+  if(tool==='rect'||tool==='trend'){draft={type:tool,t1:t,p1:pr,t2:t,p2:pr};act={kind:'draw',before};return}
+  let d;
+  if(tool==='hline')d={type:'hline',p:pr};
+  else{
+    const rc=vis.slice(-14),atr=rc.reduce((s,c)=>s+c.h-c.l,0)/rc.length||pr*.001,risk=Math.min(atr*1.5,(hi-lo)*.18),k=tool==='long'?1:-1;
+    d={type:tool,t1:t,t2:tAt(ix(p.x)+Math.max(10,110/bw)),entry:pr,sl:pr-k*risk,tp:pr+k*risk*2};
+  }
+  list().push(d);sel=d;setTool('cursor');commit(before);act=null;
+};
+cv.onpointermove=e=>{
+  const p=at(e);if(pts.has(e.pointerId))pts.set(e.pointerId,p);
+  cross=p;
+  if(!act)return draw();
+  if(act.kind==='pinch'){if(pts.size<2)return;const[a,b]=[...pts.values()];bw=Math.max(2,Math.min(40,act.bw*Math.hypot(a.x-b.x,a.y-b.y)/act.d))}
+  else if(act.kind==='scale'){
+    const mid=(act.lo+act.hi)/2,half=(act.hi-act.lo)/2*Math.exp((p.y-act.y)/150);man={lo:mid-half,hi:mid+half};
+  }else if(act.kind==='pan'){
+    pan=Math.max(-(W-AX)/bw*.75,Math.min(vis.length-5,act.pan+(p.x-act.x)/bw));
+    // small vertical wobble during a sideways swipe keeps auto-scaling on
+    act.v=act.v||(Math.abs(p.y-act.y)>24&&Math.abs(p.y-act.y)>Math.abs(p.x-act.x));
+    if(act.v){const dp=(p.y-act.y)/(H-TOP-BOT)*(act.hi-act.lo);man={lo:act.lo+dp,hi:act.hi+dp}}
+  }
+  else if(act.kind==='draw'){draft.t2=tAt(ix(p.x));draft.p2=py(p.y)}
+  else if(act.kind==='handle'){
+    const t=tAt(ix(p.x)),pr=py(p.y),h=act.h,d=sel,k=d.type==='long'?1:-1;
+    if(h==='a'){d.t1=t;d.p1=pr}else if(h==='b'){d.t2=t;d.p2=pr}
+    else if(h==='end')d.t2=Math.max(t,d.t1+span());
+    else if(h==='tp'){if((pr-d.entry)*k>0)d.tp=pr}
+    else if(h==='sl'){if((d.entry-pr)*k>0)d.sl=pr}
+    else if((pr-d.sl)*k>0&&(d.tp-pr)*k>0)d.entry=pr;
+  }else{
+    const o=act.o,di=(p.x-act.x)/bw,dp=py(p.y)-py(act.y);
+    for(const k of['t1','t2'])if(k in o)sel[k]=tAt(iAt(o[k])+di);
+    for(const k of['p','p1','p2','entry','sl','tp'])if(k in o)sel[k]=o[k]+dp;
+  }
+  draw();
+};
+cv.onpointerup=cv.onpointercancel=e=>{
+  pts.delete(e.pointerId);
+  if(act&&act.kind==='draw'&&draft){
+    if(Math.abs(X(draft.t2)-X(draft.t1))>5||Math.abs(y(draft.p2)-y(draft.p1))>5){list().push(draft);sel=draft;setTool('cursor')}
+    draft=null;commit(act.before);
+  }else if(act&&act.before!==undefined)commit(act.before);
+  if(!pts.size)act=null;
+  if(e.pointerType!=='mouse')cross=null;
+  draw();
+};
+cv.onpointerleave=()=>{cross=null;draw()};
+cv.addEventListener('wheel',e=>{e.preventDefault();bw=Math.max(2,Math.min(40,bw*(e.deltaY>0?.9:1.1)));draw()},{passive:false});
+new ResizeObserver(()=>{const r=$('wrap').getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;if(bars.length)draw()}).observe($('wrap'));
+setSym('NIFTY 50');
+</script>
+</body>
+</html>
