@@ -1,0 +1,19 @@
+{
+  "name": "Strike Board",
+  "short_name": "Strike Board",
+  "description": "Paper-trading chart replay for NIFTY 50 and SENSEX.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#070b18",
+  "theme_color": "#070b18",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

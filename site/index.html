@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Strike Board</title>
+<meta name="theme-color" content="#070b18">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
 <meta name="claude:search" content="A paper trading chart replay page for NIFTY 50 and SENSEX. You upload candle CSV files, replay candles forming in real time, and draw rectangles, lines and long or short risk reward boxes. Dark trading terminal look, similar to broker charts.">
 <style>
 :root{--bg:#070b18;--panel:#0b1022;--line:#1c2340;--text:#f1f3fb;--mut:#98a0bd;--pri:#4a17c9;--up:#10c47a;--dn:#ff4248;--blue:#2e7bf6}
@@ -31,6 +36,7 @@ button:disabled{opacity:.35}
 <div class="row">
  <button class="on" data-sym="NIFTY 50">NIFTY 50</button><button data-sym="SENSEX">SENSEX</button>
  <span class="pill">🍃 Paper Trading</span>
+ <button id="install" hidden>Install app</button>
 </div>
 <div class="row">
  <b id="nm">NIFTY 50</b><span id="px"></span><span id="chg"></span>
@@ -454,6 +460,26 @@ cv.onpointerleave=()=>{cross=null;draw()};
 cv.addEventListener('wheel',e=>{e.preventDefault();bw=Math.max(2,Math.min(40,bw*(e.deltaY>0?.9:1.1)));draw()},{passive:false});
 new ResizeObserver(()=>{const r=$('wrap').getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;if(bars.length)draw()}).observe($('wrap'));
 setSym('NIFTY 50');
+</script>
+<script>
+let installPrompt;
+const installButton=$('install');
+window.addEventListener('beforeinstallprompt',event=>{
+  event.preventDefault();
+  installPrompt=event;
+  installButton.hidden=false;
+});
+installButton.addEventListener('click',async()=>{
+  if(!installPrompt)return;
+  await installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt=null;
+  installButton.hidden=true;
+});
+window.addEventListener('appinstalled',()=>{installPrompt=null;installButton.hidden=true});
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('./sw.js').catch(error=>console.error('Service worker registration failed:',error));
+}
 </script>
 </body>
 </html>
